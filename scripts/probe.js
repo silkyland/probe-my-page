@@ -4,8 +4,22 @@ window.__P = (() => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const r2 = (n) => Math.round(n * 100) / 100;
   const adapters = {};                       // name -> selector map, e.g. { root, item, active, content, title, button, dot, arrowNext, img }
-  const q = (sel, base) => (sel ? (base || document).querySelector(sel) : null);
-  const qa = (sel, base) => (sel ? [...(base || document).querySelectorAll(sel)] : []);
+  const q = (sel, base) => {
+    if (!sel) return null;
+    const scope = base === undefined ? document : base;
+    return scope ? scope.querySelector(sel) : null;
+  };
+  const qa = (sel, base) => {
+    if (!sel) return [];
+    const scope = base === undefined ? document : base;
+    return scope ? [...scope.querySelectorAll(sel)] : [];
+  };
+  const resolveRoot = (name) => {
+    const a = adapters[name];
+    if (!a) return { error: 'adapter not found: ' + name };
+    const root = q(a.root);
+    return root ? { a, root } : { a, error: 'root not found: ' + a.root };
+  };
 
   // rect relative to the component root (so old and new can be compared even if the page offset differs)
   const rect = (el, root) => {
@@ -31,8 +45,9 @@ window.__P = (() => {
 
   // Static facts of the current state. `parts` = selector keys of the adapter to measure (default: all except root/item/active).
   async function snapshot(name, parts) {
-    const a = adapters[name], root = q(a.root);
-    if (!root) return { error: 'root not found: ' + a.root };
+    const resolved = resolveRoot(name);
+    if (resolved.error) return { error: resolved.error };
+    const { a, root } = resolved;
     await settle();
     const items = qa(a.item, root), act = qa(a.active, root)[0] || items[0] || root;
     const keys = parts || Object.keys(a).filter((k) => !['root', 'item', 'active'].includes(k));
@@ -47,7 +62,9 @@ window.__P = (() => {
 
   // Declared motion of each part (preferred over sampling frames) plus running animations.
   async function motion(name, parts) {
-    const a = adapters[name], root = q(a.root);
+    const resolved = resolveRoot(name);
+    if (resolved.error) return { error: resolved.error };
+    const { a, root } = resolved;
     await settle();
     const keys = parts || Object.keys(a).filter((k) => !['root', 'item', 'active'].includes(k));
     const out = {};
@@ -57,7 +74,10 @@ window.__P = (() => {
 
   // Click every item trigger (e.g. dots, tabs) one by one and snapshot each state. `trigger` = adapter key of the clickable elements.
   async function perItem(name, trigger, wait = 2500, parts) {
-    const a = adapters[name], root = q(a.root), res = [];
+    const resolved = resolveRoot(name);
+    if (resolved.error) return { error: resolved.error };
+    const { a, root } = resolved;
+    const res = [];
     hover(name, true);
     const triggers = qa(a[trigger], root);
     for (let i = 0; i < triggers.length; i++) { triggers[i].click(); await sleep(wait); res.push({ i, ...(await snapshot(name, parts)) }); }
@@ -67,7 +87,9 @@ window.__P = (() => {
 
   // Timestamps at which the active item changes (autoplay interval). Stops after `maxChanges`.
   async function watch(name, maxMs = 15000, maxChanges = 2) {
-    const a = adapters[name], root = q(a.root);
+    const resolved = resolveRoot(name);
+    if (resolved.error) return { error: resolved.error };
+    const { a, root } = resolved;
     const idx = () => qa(a.item, root).findIndex((e) => e.matches(a.active));
     const t0 = performance.now(), start = idx(), changes = [];
     let prev = start;
@@ -80,14 +102,16 @@ window.__P = (() => {
 
   // Simulates a mouse entering/leaving the component for JS-driven hover handlers (autoplay pause). It does NOT trigger CSS :hover.
   function hover(name, on) {
-    const root = q(adapters[name].root); if (!root) return;
-    const target = q(adapters[name].hoverTarget, root) || root;
+    const resolved = resolveRoot(name); if (resolved.error) return;
+    const target = q(resolved.a.hoverTarget, resolved.root) || resolved.root;
     ['mouseover', 'mouseenter'].forEach((n) => target.dispatchEvent(new MouseEvent(on ? n : (n === 'mouseover' ? 'mouseout' : 'mouseleave'), { bubbles: n === 'mouseover' })));
   }
 
   // Network weight of images inside the component (what was actually loaded so far).
   function resources(name) {
-    const root = q(adapters[name].root);
+    const resolved = resolveRoot(name);
+    if (resolved.error) return { error: resolved.error };
+    const root = resolved.root;
     const urls = new Set(qa('img', root).flatMap((i) => [i.currentSrc, i.src]).filter(Boolean).map((u) => u.split('?')[0]));
     const res = performance.getEntriesByType('resource').filter((r) => r.initiatorType === 'img' && urls.has(r.name.split('?')[0]));
     return { images: qa('img', root).length, loaded: res.length, lazy: qa('img', root).filter((i) => i.loading === 'lazy').length, srcset: qa('img', root).filter((i) => i.srcset).length, encodedKB: Math.round(res.reduce((s, r) => s + (r.encodedBodySize || 0), 0) / 1024) };
