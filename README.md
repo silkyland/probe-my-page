@@ -12,3 +12,11 @@ snapshots), instead of driving the mouse and eyeballing screenshots. Save result
 
 Works with any browser tool that can run JavaScript in the page (Playwright `page.evaluate`, DevTools, an agent's browser pane).
 License: MIT.
+
+## Development
+
+Run the dependency-free regression tests:
+
+```bash
+node --test tests/probe.test.js
+```
